@@ -193,3 +193,13 @@
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-wifischedule-zh-cn"
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-xinetd-zh-cn"
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-xlnetacc-zh-cn"
+
+# ===================== [fengci] 旁路由 192.168.1.250 所需插件 =====================
+# OpenClash 及依赖
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-openclash luci-compat kmod-tun kmod-inet-diag kmod-nft-tproxy kmod-nft-socket kmod-nft-nat bash curl ip-full unzip ruby ruby-yaml coreutils-nohup coreutils-timeout coreutils-base64"
+# AdGuardHome
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES adguardhome luci-app-adguardhome"
+# Tailscale
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES tailscale luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn"
+# 其他
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-lib-ipkg luci-mod-rpc tcpdump chinadns-ng geoview tcping lyaml resolveip v2ray-geoip v2ray-geosite adb"
