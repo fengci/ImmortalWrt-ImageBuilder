@@ -147,7 +147,13 @@ install() {
     check_space 0
     verify
     state flashing '正在刷写，完成后旁路由将自动重启。'
-    /sbin/sysupgrade -f "$work/config.tgz" "$work/firmware.img.gz" || fail '系统拒绝升级，请检查系统日志。'
+    # procd stops ubusd before stage2 opens the image. The ubus client can
+    # disconnect even on success. Never unlink the inputs after handing off.
+    if ! /sbin/sysupgrade -f "$work/config.tgz" "$work/firmware.img.gz" >sysupgrade.log 2>&1; then
+        if ubus -t 3 call system board >/dev/null 2>&1; then
+            state error '系统未接管升级，请检查 /tmp/fengci-update/sysupgrade.log。'
+        fi
+    fi
 }
 
 if [ "$1" = status ]; then status; exit 0; fi
