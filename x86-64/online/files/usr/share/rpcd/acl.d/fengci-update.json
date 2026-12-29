@@ -1,0 +1,13 @@
+{
+  "fengci-update": {
+    "description": "检查及安装 fengci 旁路由固件",
+    "read": {
+      "ubus": { "file": [ "exec" ] },
+      "file": { "/usr/libexec/fengci-update status": [ "exec" ] }
+    },
+    "write": {
+      "ubus": { "file": [ "exec" ] },
+      "file": { "/usr/libexec/fengci-update": [ "exec" ] }
+    }
+  }
+}

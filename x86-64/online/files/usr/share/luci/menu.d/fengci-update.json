@@ -1,0 +1,11 @@
+{
+  "admin/system/online-update": {
+    "title": "在线更新",
+    "order": 72,
+    "action": { "type": "view", "path": "system/online-update" },
+    "depends": {
+      "acl": [ "fengci-update" ],
+      "fs": { "/usr/libexec/fengci-update": "executable" }
+    }
+  }
+}

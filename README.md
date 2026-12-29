@@ -1,6 +1,14 @@
 # [新手指导](https://github.com/wukongdaily/AutoBuildImmortalWrt/wiki) 👈🏻
 # ImmortalWrt-ImageBuilder
 
+## fengci 旁路由在线更新
+
+1. 在 [发布旁路由在线更新](https://github.com/fengci/ImmortalWrt-ImageBuilder/actions/workflows/online-x86-64.yml) 中选择 `Run workflow`，使用 master 分支，输入已有 ImageBuilder 镜像的 25.12.x 版本号。
+2. 构建成功后，在 LuCI 打开 **系统 → 在线更新**，点击 **检查更新 → 下载并校验**。同版本重构按构建时间区分。[在线发布频道](https://github.com/fengci/ImmortalWrt-ImageBuilder/releases/tag/online-x86-64)
+3. 核对版本和配置包大小，选择 **保留配置升级** 并确认重启。这个频道适用于本仓库的单网口 x86-64 SquashFS EFI 旁路由，要求 32 MiB 启动分区、1 GiB 系统分区以及已配置的 OpenClash、AdGuardHome 和 Tailscale。
+
+---
+
 **⚠️ 重要声明**
 
 > **本项目为个人独立维护的第三方项目(脚本)，与 ImmortalWrt 官方没有关联。** <br>

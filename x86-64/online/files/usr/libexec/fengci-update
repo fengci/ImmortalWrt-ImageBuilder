@@ -1,0 +1,179 @@
+#!/bin/sh
+# Only the dedicated x86-64 channel may supply images. LuCI passes no URLs or paths.
+. /etc/openwrt_release
+. /usr/share/libubox/jshn.sh
+
+channel=https://github.com/fengci/ImmortalWrt-ImageBuilder/releases/download/online-x86-64
+work=/tmp/fengci-update
+installed=$(cat /rom/etc/fengci-build 2>/dev/null || echo 0)
+umask 077
+mkdir -p "$work" || exit 1
+[ ! -L "$work" ] && [ "$(ls -nd "$work" | awk '{print $3}')" = 0 ] || exit 1
+cd "$work" || exit 1
+exec 9>lock
+
+state() {
+    printf '%s %s\n' "$1" "$2" > state.new && mv state.new state
+}
+
+fail() {
+    rm -f firmware.img.gz config.tgz manifest.tmp
+    state error "$1"
+    exit 1
+}
+
+read_manifest() {
+    version=$(jsonfilter -i manifest.json -e '@.version')
+    build=$(jsonfilter -i manifest.json -e '@.build')
+    size=$(jsonfilter -i manifest.json -e '@.size')
+    digest=$(jsonfilter -i manifest.json -e '@.sha256')
+    boot_free=$(jsonfilter -i manifest.json -e '@.boot_free')
+    [ "$(jsonfilter -i manifest.json -e '@.target')" = x86-64-squashfs-efi-1g ] &&
+        echo "$version" | grep -Eq '^25\.12\.(0|[1-9][0-9]{0,2})$' &&
+        echo "$digest" | grep -Eq '^[0-9a-f]{64}$' &&
+        [ "$build" -gt 0 ] && [ "$size" -gt 0 ] && [ "$size" -lt 536870912 ] &&
+        [ "$boot_free" -gt 1048576 ] && [ "$boot_free" -lt 33554432 ]
+}
+
+newer() {
+    [ "${version##*.}" -gt "${DISTRIB_RELEASE##*.}" ] ||
+        { [ "$version" = "$DISTRIB_RELEASE" ] && [ "$build" -gt "$installed" ]; }
+}
+
+status() {
+    if [ -s state ]; then read -r phase message < state; else phase=idle; fi
+    case "$phase" in
+        checking|downloading|verifying|preparing)
+            if flock -n 9; then
+                read -r phase message < state
+                case "$phase" in
+                    checking|downloading|verifying|preparing) phase=error; message='任务已中断，请重新检查。' ;;
+                esac
+            fi ;;
+    esac
+    json_init
+    json_add_string phase "$phase"
+    json_add_string message "$message"
+    json_add_string current "$DISTRIB_RELEASE"
+    json_add_int installed "$installed"
+    if [ -s manifest.json ] && read_manifest; then
+        json_add_string version "$version"
+        json_add_int build "$build"
+        json_add_int size "$size"
+        json_add_string digest "$digest"
+        json_add_int boot_free "$boot_free"
+    fi
+    if [ "$phase" = downloading ] && [ -f firmware.img.gz ]; then
+        json_add_int received "$(ls -ln firmware.img.gz | awk '{print $5}')"
+    fi
+    if [ -s config.size ]; then json_add_int config_size "$(cat config.size)"; fi
+    json_dump
+}
+
+fetch() {
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+        --max-time "$2" --max-filesize "$3" --retry 2 --retry-delay 2 \
+        "$channel/$1" -o "$4"
+}
+
+check() {
+    fetch manifest.json 45 4096 manifest.tmp || fail '无法获取 GitHub 更新清单，请检查网络后重试。'
+    mv manifest.tmp manifest.json || fail '更新清单保存失败。'
+    read_manifest || fail '更新清单格式或设备类型不匹配。'
+    if newer; then
+        state available '有可用更新，下载后将检查镜像和配置空间。'
+    else
+        state current '当前已是最新可用版本。'
+    fi
+}
+
+check_space() {
+    local free memory
+    free=$(df -k /tmp | awk 'END {print $4}')
+    memory=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    [ "$free" -gt $(($1 / 1024 + 98304)) ] && [ "$memory" -gt $(($1 / 1024 + 131072)) ] ||
+        fail '临时空间或可用内存不足，已停止更新。'
+}
+
+# x86 sysupgrade can return success even when it would rewrite the entire disk.
+# Compare the same partition maps it uses, allowing extra data partitions only on disk.
+check_layout() (
+    . /lib/functions.sh
+    . /lib/functions/system.sh
+    . /lib/upgrade/common.sh
+    local drive
+    export_bootdevice && export_partdevice drive 0 || exit 1
+    gzip -dc firmware.img.gz 2>/dev/null | head -c 32768 > header
+    part_magic_efi header && part_magic_efi "/dev/$drive" || exit 1
+    trap 'rm -f /tmp/partmap.fengci-disk /tmp/partmap.fengci-image header' EXIT
+    get_partitions "/dev/$drive" fengci-disk
+    get_partitions header fengci-image
+    awk 'NR==1 && $1==1 && $2==512 && $3==65536 {boot=1}
+         NR==2 && $1==2 && $2==66048 && $3==2097152 {root=1}
+         END {exit !(boot && root && NR==2)}' /tmp/partmap.fengci-image || exit 1
+    grep -Fxvf /tmp/partmap.fengci-disk /tmp/partmap.fengci-image >/dev/null
+    [ "$?" = 1 ] || exit 1
+    touch layout.ok
+)
+
+verify() {
+    [ "$(wc -c < firmware.img.gz)" = "$size" ] &&
+        printf '%s  firmware.img.gz\n' "$digest" | sha256sum -sc - || fail '镜像大小或 SHA-256 校验失败，请重新检查更新。'
+    rm -f layout.ok
+    check_layout && [ -f layout.ok ] || fail '磁盘分区与镜像不匹配，已阻止整盘覆盖。'
+    /sbin/sysupgrade --test "$work/firmware.img.gz" || fail '系统固件检查失败。'
+    [ -f /lib/upgrade/side-router-config.sh ] || fail '缺少旁路由配置保留规则。'
+    /sbin/sysupgrade -b "$work/config.tgz" || fail '无法生成升级所需的配置包。'
+    wc -c < config.tgz > config.size
+    [ "$(cat config.size)" -lt $((boot_free - 1048576)) ] || fail '配置包过大，超过新启动分区可用空间。'
+    tar -tzf config.tgz > files || fail '配置包校验失败。'
+    for required in network dhcp firewall fstab openclash adguardhome tailscale; do
+        grep -Fxq "etc/config/$required" files || fail '配置包中缺少旁路由关键配置。'
+    done
+    grep -Fxq 'etc/tailscale/tailscaled.state' files && grep -Fxq 'etc/adguardhome/adguardhome.yaml' files &&
+        grep -q '^etc/openclash/config/' files || fail '配置包缺少插件配置或登录状态。'
+}
+
+download() {
+    check_space "$size"
+    fetch firmware.img.gz 900 "$size" firmware.img.gz || fail '固件下载失败，请重新检查更新。'
+    state verifying '正在校验 SHA-256、磁盘分区、系统兼容性与配置包大小…'
+    verify
+    rm -f config.tgz files
+    state ready '镜像及配置检查通过，可保留配置升级。'
+}
+
+install() {
+    check_space 0
+    verify
+    state flashing '正在刷写，完成后旁路由将自动重启。'
+    /sbin/sysupgrade -f "$work/config.tgz" "$work/firmware.img.gz" || fail '系统拒绝升级，请检查系统日志。'
+}
+
+if [ "$1" = status ]; then status; exit 0; fi
+flock -n 9 || exit 2
+[ "$DISTRIB_TARGET" = x86/64 ] && [ "$DISTRIB_ARCH" = x86_64 ] || exit 1
+case "$DISTRIB_RELEASE" in 25.12.*) ;; *) exit 1 ;; esac
+if [ -s state ]; then read -r phase message < state; fi
+[ "$phase" != flashing ] || exit 2
+case "$1" in
+    check|discard)
+        rm -f manifest.json firmware.img.gz config.size config.tgz files
+        if [ "$1" = discard ]; then state idle '已清理下载文件。'; exit 0; fi
+        state checking '正在从 GitHub 检查更新…' ;;
+    download|install)
+        read_manifest && newer && [ "$2" = "$digest" ] || exit 2
+        if [ "$1" = download ] && [ "$phase" = available ]; then
+            state downloading '正在下载固件…'
+        elif [ "$1" = install ] && [ "$phase" = ready ]; then
+            state preparing '正在重新验证镜像并打包最新配置…'
+        else
+            exit 2
+        fi ;;
+    *) exit 1 ;;
+esac
+# Keep rpcd calls short and hold the lock in the worker until the job finishes.
+(
+    trap '' HUP
+    "$1"
+) </dev/null >/dev/null 2>&1 &
